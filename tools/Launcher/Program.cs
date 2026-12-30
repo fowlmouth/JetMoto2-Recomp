@@ -41,6 +41,18 @@ const string CueName = "Jet Moto 2 - Championship Edition (USA).cue";
 
 var root = AppContext.BaseDirectory;
 var win = OperatingSystem.IsWindows();
+// inside a macOS .app bundle the executable sits in Contents/MacOS and the
+// kit in Contents/Resources; elsewhere the launcher sits in the kit itself
+string? bundle = null;
+if (!win)
+{
+    var resources = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Resources"));
+    if (File.Exists(Path.Combine(resources, "JetMoto2Recomp.csproj")))
+    {
+        root = resources;
+        bundle = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."));
+    }
+}
 // dotnet, the recompiler and the game all build apphosts: .exe on Windows, no suffix elsewhere
 var exeSuffix = win ? ".exe" : "";
 // Windows kits ship x64 binaries; ARM Windows runs them through emulation
@@ -167,6 +179,7 @@ int Check()
     Console.WriteLine("Jet Moto 2 Recompiled setup check");
     Console.WriteLine($"  kit version:  {kitVersion ?? "(version.txt not found)"}");
     Console.WriteLine($"  platform:     {RuntimeInformation.OSDescription} {RuntimeInformation.ProcessArchitecture} ({rid})");
+    if (bundle != null) Console.WriteLine($"  app bundle:   {bundle}");
     Console.WriteLine($"  sdk archive:  .NET {SdkVersion} {rid}{SdkArchiveExt(rid)}");
     if (File.Exists(sdkDotnet))
     {
@@ -202,10 +215,21 @@ bool Build()
 
     if (!File.Exists(cue))
     {
-        Say("Disc image not found. Copy your dump of");
-        Say("  Jet Moto 2 - Championship Edition (USA)   [SCUS-94167, 17 tracks]");
-        Say("into this folder, keeping the Redump file names:");
-        Say($"  {Path.Combine(root, "disc")}");
+        if (bundle != null)
+        {
+            Say("Disc image not found. In Finder, right-click");
+            Say("  Jet Moto 2 Recompiled.app");
+            Say("and choose Show Package Contents, then copy your dump of");
+            Say("  Jet Moto 2 - Championship Edition (USA)   [SCUS-94167, 17 tracks]");
+            Say("into Contents/Resources/disc, keeping the Redump file names.");
+        }
+        else
+        {
+            Say("Disc image not found. Copy your dump of");
+            Say("  Jet Moto 2 - Championship Edition (USA)   [SCUS-94167, 17 tracks]");
+            Say("into this folder, keeping the Redump file names:");
+            Say($"  {Path.Combine(root, "disc")}");
+        }
         Say($"The cue must be named: {CueName}");
         return false;
     }

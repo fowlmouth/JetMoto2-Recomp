@@ -3,8 +3,8 @@
 #   sh tools/package.sh 0.2.0 osx-arm64
 # rids: win-x64 linux-x64 osx-x64 osx-arm64 osx-universal
 # osx-universal merges the two macOS builds into one binary, ad-hoc signs its
-# arm64 half, and ships a DMG holding one folder the player drags out; the
-# other rids ship zips.
+# arm64 half, and ships a macOS .app in a drag-to-install DMG; the other rids
+# ship zips.
 set -e
 cd "$(dirname "$0")/.."
 VER="${1#v}"
@@ -36,6 +36,7 @@ AdhocSign() {
 
 CreateDmg() {
     if command -v hdiutil >/dev/null 2>&1; then
+        ln -sfn /Applications "$1/Applications"
         hdiutil create -volname "Jet Moto 2 Recompiled" -srcfolder "$1" -format UDZO -ov "$2" >/dev/null
     elif command -v mkdmg >/dev/null 2>&1; then
         cat > dist/dmg.json <<EOF
@@ -44,8 +45,8 @@ CreateDmg() {
   "output": "$2",
   "format": "UDZO",
   "filesystem": "HFS+",
-  "files": { "Jet Moto 2 Recompiled": "$PWD/$1" },
-  "applications_symlink": false,
+  "files": { "Jet Moto 2 Recompiled.app": "$PWD/dist/dmg/Jet Moto 2 Recompiled.app" },
+  "applications_symlink": true,
   "window": { "x": 100, "y": 100, "width": 620, "height": 460 }
 }
 EOF
@@ -88,9 +89,12 @@ fi
 git ls-files --recurse-submodules | grep -v -E '^(\.gitmodules|docs/|macos-linux-plan\.md$)' | while read -r f; do
     mkdir -p "$OUT/$(dirname "$f")" && cp "$f" "$OUT/$f"
 done
-cp "dist-launcher/$BIN" "$OUT/"
+if [ "$PLATFORM" != macos-universal ]; then
+    # the universal kit keeps its launcher in Contents/MacOS instead
+    cp "dist-launcher/$BIN" "$OUT/"
+fi
 printf '%s' "v$VER" > "$OUT/version.txt"
-if [ "$PLATFORM" = macos-x64 ] || [ "$PLATFORM" = macos-arm64 ] || [ "$PLATFORM" = macos-universal ]; then
+if [ "$PLATFORM" = macos-x64 ] || [ "$PLATFORM" = macos-arm64 ]; then
     # double-clickable starter: opens a Terminal in the kit folder and runs the launcher
     printf '#!/bin/sh\ncd "$(dirname "$0")"\nexec ./JetMoto2 "$@"\n' > "$OUT/JetMoto2.command"
     chmod +x "$OUT/JetMoto2.command"
@@ -101,10 +105,47 @@ if find "$OUT" \( -iname '*.bin' -o -iname '*.cue' -o -path '*/generated/*' -o -
 fi
 
 if [ "$PLATFORM" = macos-universal ]; then
-    # one folder to drag out of the image; first-run setup writes into it, so
-    # the game must not stay on the read-only volume
+    # a macOS app bundle: the launcher in Contents/MacOS, the kit in
+    # Contents/Resources (where the launcher looks for it)
+    APP="dist/Jet Moto 2 Recompiled.app"
+    mkdir -p "$APP/Contents/MacOS"
+    mv "$OUT" "$APP/Contents/Resources"
+    cp "dist-launcher/$BIN" "$APP/Contents/MacOS/JetMoto2"
+    VERSAN=$(printf '%s' "$VER" | tr -d -)
+    cat > "$APP/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Jet Moto 2 Recompiled</string>
+    <key>CFBundleDisplayName</key>
+    <string>Jet Moto 2 Recompiled</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.github.goodshepherd23.JetMoto2Recomp</string>
+    <key>CFBundleVersion</key>
+    <string>$VERSAN</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$VERSAN</string>
+    <key>CFBundleExecutable</key>
+    <string>JetMoto2</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.racing-games</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+EOF
+    # first-run setup writes into the bundle, so it must not run from the
+    # read-only image: the DMG shows the app next to an Applications symlink
     mkdir -p dist/dmg
-    mv "$OUT" "dist/dmg/Jet Moto 2 Recompiled"
+    mv "$APP" "dist/dmg/Jet Moto 2 Recompiled.app"
     CreateDmg dist/dmg "dist/JetMoto2-Recomp-v$VER-macos-universal.dmg"
 else
     # stock macOS and minimal Linux images have python3 only
