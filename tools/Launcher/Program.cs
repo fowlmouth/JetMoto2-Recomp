@@ -8,6 +8,10 @@
 //   JetMoto2 --rebuild  force a recompile + build, then play
 //   JetMoto2 --check    print setup details and exit, no disc needed
 //
+// The first run needs the disc image. When it is not already in disc/, a
+// native file dialog opens and the chosen dump is linked in (tracks are
+// symlinked beside the game on macOS and Linux, copied on Windows).
+//
 // The kit's version.txt is copied to build/.kit-version after a successful
 // build. When an update brings a different version.txt (or the stamp is
 // missing, as in builds made before v0.1.2), the game is rebuilt automatically
@@ -213,7 +217,7 @@ bool Build()
     Say("Leave this window open. The game starts by itself when setup is done.");
     Say();
 
-    if (!File.Exists(cue))
+    if (!File.Exists(cue) && !ChooseDisc())
     {
         if (bundle != null)
         {
@@ -266,6 +270,115 @@ bool Build()
            && Step("3/3  Building the game", dotnet, "build", Path.Combine(root, "JetMoto2Recomp.csproj"),
                "-c", "Release", "-o", Path.Combine(root, "build"), "--nologo", "-v", "q")
            && File.Exists(game);
+}
+
+// Ask for the disc in a native file dialog and link the pick into disc/.
+bool ChooseDisc()
+{
+    Say("No disc image found. A file dialog opens next; pick the cue file of your");
+    Say("  Jet Moto 2 - Championship Edition (USA)   [SCUS-94167, 17 tracks]");
+    Say("dump. If no dialog appears, there is no desktop session to show one.");
+    var picked = PickDisc();
+    if (picked == null)
+    {
+        Say("No disc was selected.");
+        return false;
+    }
+    if (!File.Exists(picked) || !picked.EndsWith(".cue", StringComparison.OrdinalIgnoreCase))
+    {
+        Say($"   {picked} is not a cue file.");
+        return false;
+    }
+    return LinkDisc(picked);
+}
+
+// One native open-file dialog per platform. Returns the picked path, or null
+// when the dialog is unavailable or canceled.
+string? PickDisc()
+{
+    if (OperatingSystem.IsMacOS())
+        return RunDialog("osascript", "-e",
+            "POSIX path of (choose file with prompt \"Select your dump of Jet Moto 2 - Championship Edition (USA)\" of type {\"cue\"})");
+    if (win)
+        return RunDialog("powershell", "-NoProfile", "-STA", "-Command", """
+            Add-Type -AssemblyName System.Windows.Forms
+            $d = New-Object System.Windows.Forms.OpenFileDialog
+            $d.Filter = 'Cue sheets (*.cue)|*.cue'
+            $d.Title = 'Select your Jet Moto 2 disc image'
+            if ($d.ShowDialog() -eq 'OK') { $d.FileName }
+            """);
+    var zenity = RunDialog("zenity", "--file-selection", "--title=Select your Jet Moto 2 disc image");
+    if (zenity != null) return zenity;
+    return RunDialog("kdialog", "--getopenfilename", ".", "*.cue");
+}
+
+string? RunDialog(string exe, params string[] arguments)
+{
+    try
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var a in arguments) psi.ArgumentList.Add(a);
+        using var proc = Process.Start(psi)!;
+        proc.ErrorDataReceived += (_, _) => { };
+        proc.BeginErrorReadLine();
+        // the dialog blocks this until it is answered
+        var output = proc.StandardOutput.ReadToEnd();
+        proc.WaitForExit();
+        output = output.Trim();
+        return proc.ExitCode == 0 && output.Length > 0 ? output.Split('\n', 2)[0].Trim() : null;
+    }
+    catch
+    {
+        return null;
+    }
+}
+
+// Copy the picked cue in under the name the config expects and put its tracks
+// beside it: symlinked on macOS and Linux (instant, the dump stays where the
+// player chose it), copied on Windows (symlinks need privileges there).
+bool LinkDisc(string picked)
+{
+    var discDir = Path.Combine(root, "disc");
+    try
+    {
+        Directory.CreateDirectory(discDir);
+        var pickedDir = Path.GetDirectoryName(Path.GetFullPath(picked))!;
+        File.Copy(picked, cue, overwrite: true);
+        var entries = File.ReadLines(cue)
+            .Select(l => l.Trim())
+            .Where(l => l.StartsWith("FILE \"", StringComparison.OrdinalIgnoreCase) && l.LastIndexOf('"') > 6)
+            .Select(l => l[6..l.LastIndexOf('"')])
+            .ToList();
+        if (entries.Count == 0)
+        {
+            Say("   the selected cue lists no track files.");
+            return false;
+        }
+        if (win) Say($"   copying its {entries.Count} track files into {discDir} (about 700 MB)");
+        foreach (var entry in entries)
+        {
+            var target = Path.Combine(discDir, entry);
+            if (File.Exists(target)) continue;
+            var source = Path.Combine(pickedDir, entry);
+            if (!File.Exists(source))
+            {
+                Say($"   the selected disc image is incomplete: {entry} is missing next to the cue.");
+                return false;
+            }
+            if (win) File.Copy(source, target);
+            else File.CreateSymbolicLink(target, Path.GetFullPath(source));
+        }
+        Say($"   disc image: {picked}");
+        return true;
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+    {
+        Say($"   the selected disc could not be set up: {e.Message}");
+        return false;
+    }
 }
 
 bool Step(string title, string exe, params string[] arguments)
