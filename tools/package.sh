@@ -3,8 +3,8 @@
 #   sh tools/package.sh 0.2.0 osx-arm64
 # rids: win-x64 linux-x64 osx-x64 osx-arm64 osx-universal
 # osx-universal merges the two macOS builds into one binary, ad-hoc signs its
-# arm64 half, and ships a macOS .app in a drag-to-install DMG; the other rids
-# ship zips.
+# arm64 half and then the whole .app bundle, and ships a drag-to-install DMG;
+# the other rids ship zips.
 set -e
 cd "$(dirname "$0")/.."
 VER="${1#v}"
@@ -142,6 +142,10 @@ if [ "$PLATFORM" = macos-universal ]; then
 </dict>
 </plist>
 EOF
+    # ad-hoc sign the bundle: a quarantined .app with no valid bundle
+    # signature is hard-blocked as damaged; a signed-but-unnotarized one can
+    # be approved through the Open Anyway prompt
+    AdhocSign "$APP"
     # first-run setup writes into the bundle, so it must not run from the
     # read-only image: the DMG shows the app next to an Applications symlink
     mkdir -p dist/dmg
